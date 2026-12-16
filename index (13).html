@@ -1,0 +1,101 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#17110d"><title>Tuner</title>
+<link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon.png">
+<style>
+*{box-sizing:border-box;margin:0;font-family:system-ui,sans-serif}
+body{min-height:100vh;background:radial-gradient(circle at 50% 25%,#3a2618,#17110d 70%);color:#f3e6d3;display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:14px;padding:calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 16px);text-align:center}
+select,button{background:#ffffff0d;color:inherit;border:1px solid #d9a86044;border-radius:99px;padding:10px 14px;font-size:14px}
+option{background:#17110d}
+.row{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;align-items:center}
+svg{width:100%;max-width:380px}
+#note{font:600 104px/1 Georgia,serif;transition:color .2s}
+#note sub{font-size:28px;opacity:.6}
+#str{letter-spacing:2px;color:#d9a860;min-height:20px}
+#msg{font-size:18px;min-height:24px;margin-top:6px}
+#hz{opacity:.5;font-size:13px;min-height:18px}
+.ok #note,.ok #msg{color:#8fd19e;text-shadow:0 0 30px #8fd19e66}
+#strings{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;width:100%;max-width:400px}
+#strings button{padding:0;aspect-ratio:1;font:20px Georgia,serif}
+#strings .on{background:#d9a860;color:#17110d}
+#strings .done{border:2px solid #8fd19e}
+#start{background:#d9a860;color:#17110d;font-weight:700;padding:14px 40px;border:0}
+</style></head><body>
+<div class="row"><select id="tuning" aria-label="Tuning"></select>
+<label class="row">A4 <select id="a4"></select></label></div>
+<div style="width:100%"><svg viewBox="0 0 300 165" aria-hidden="true"><g id="ticks" stroke="#f3e6d3"></g>
+<line id="needle" x1="150" y1="150" x2="150" y2="30" stroke="#d9a860" stroke-width="3" stroke-linecap="round" style="transform-origin:150px 150px;transition:transform .12s"/><circle cx="150" cy="150" r="7" fill="#d9a860"/>
+<text x="20" y="160" fill="#f3e6d3" font-size="18">♭</text><text x="272" y="160" fill="#f3e6d3" font-size="18">♯</text></svg>
+<div id="note">–</div><div id="str"></div><div id="msg">Tap Start, then pluck one string</div><div id="hz"></div></div>
+<div id="strings"></div>
+<div class="row"><button id="auto">Auto ✓</button><button id="tone">♪ Play string</button></div>
+<button id="start">Start tuner</button>
+<script src="pitch.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const N=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
+const T={'Standard':[40,45,50,55,59,64],'Drop D':[38,45,50,55,59,64],'Half step down':[39,44,49,54,58,63],'Full step down':[38,43,48,53,57,62],'DADGAD':[38,45,50,55,57,62],'Open G':[38,43,50,55,59,62],'Chromatic':[]};
+const load=(k,d)=>{try{return localStorage[k]||d}catch{return d}},save=(k,v)=>{try{localStorage[k]=v}catch{}};
+for(const k in T)$('tuning').add(new Option(k));
+for(let f=432;f<=446;f++)$('a4').add(new Option(f));
+$('tuning').value=load('tuning','Standard');$('a4').value=load('a4','440');
+let lock=null,last=0,done=new Set,ctx,an,buf,hist=[],okSince=0,heard=0,mute=0;
+const hz=m=>$('a4').value*2**((m-69)/12),name=m=>N[m%12],oct=m=>Math.floor(m/12)-1;
+for(let i=-50;i<=50;i+=5){const a=i*1.2*Math.PI/180,r=i%25?128:120,l=document.createElementNS('http://www.w3.org/2000/svg','line');
+[150+r*Math.sin(a),150-r*Math.cos(a),150+138*Math.sin(a),150-138*Math.cos(a)].forEach((v,j)=>l.setAttribute(['x1','y1','x2','y2'][j],v));
+l.setAttribute('opacity',i?.35:1);l.setAttribute('stroke-width',i?1.5:4);$('ticks').append(l)}
+function strings(){$('strings').innerHTML='';T[$('tuning').value].forEach((m,i)=>{const b=document.createElement('button');b.textContent=name(m);
+b.onclick=()=>{lock=lock===i?null:i;last=i;hist=[];mark()};$('strings').append(b)});mark()}
+function mark(active=lock){[...$('strings').children].forEach((b,i)=>b.className=(i===active?'on ':'')+(done.has(i)?'done':''));$('auto').textContent=lock===null?'Auto ✓':'Auto';$('tone').hidden=!T[$('tuning').value].length}
+function show(f){
+  const s=T[$('tuning').value];let i=null,m;
+  if(s.length){
+    const dist=j=>Math.abs(Math.log2(f/hz(s[j])));
+    i=lock??s.reduce((a,_,j)=>dist(j)<dist(a)?j:a,0);m=s[i];last=i;
+    if(lock!==null&&Math.abs(Math.log2(f/2/hz(m)))<.08)f/=2;
+  }else m=Math.round(69+12*Math.log2(f/$('a4').value));
+  const c=1200*Math.log2(f/hz(m)),ok=Math.abs(c)<=4;
+  $('needle').style.transform=`rotate(${Math.max(-50,Math.min(50,c))*1.2}deg)`;
+  $('note').innerHTML=name(m)+'<sub>'+oct(m)+'</sub>';
+  $('str').textContent=i===null?'':'STRING '+(6-i);
+  $('msg').textContent=ok?'In tune ✓':Math.abs(c)>200?(c<0?'Very low: tighten slowly':'Very high: loosen'):c<0?'Flat: tighten ↑':'Sharp: loosen ↓';
+  $('hz').textContent=`${f.toFixed(1)} Hz → ${hz(m).toFixed(1)} Hz · ${c>0?'+':''}${Math.round(c)} cents`;
+  document.body.classList.toggle('ok',ok);
+  const now=performance.now();
+  if(!ok)okSince=0;else if(!okSince)okSince=now;
+  if(ok&&i!==null&&now-okSince>600&&!done.has(i)){done.add(i);navigator.vibrate?.(60)}
+  if(i!==null&&!ok&&Math.abs(c)>8)done.delete(i);
+  mark(i);
+}
+function loop(){
+  requestAnimationFrame(loop);
+  const now=performance.now();if(now<mute)return;
+  an.getFloatTimeDomainData(buf);const f=detectPitch(buf,ctx.sampleRate);
+  if(!f){if(now-heard>1500){hist=[];okSince=0}return}
+  heard=now;
+  if(hist.length&&Math.abs(Math.log2(f/hist.at(-1)))>.07)hist=[];
+  hist.push(f);if(hist.length>7)hist.shift();
+  if(hist.length>2)show([...hist].sort((a,b)=>a-b)[hist.length>>1]);
+}
+const audio=()=>{ctx??=new(window.AudioContext||window.webkitAudioContext)();ctx.resume();return ctx};
+const wake=()=>navigator.wakeLock?.request('screen').catch(()=>{});
+$('start').onclick=async()=>{
+  try{
+    audio();
+    const s=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.value=1500;
+    an=ctx.createAnalyser();an.fftSize=4096;buf=new Float32Array(4096);
+    ctx.createMediaStreamSource(s).connect(lp).connect(an);
+    $('start').hidden=true;$('msg').textContent='Listening… pluck a string';wake();loop();
+  }catch{$('msg').textContent='Mic blocked. Open over https and allow the microphone.'}
+};
+$('tone').onclick=()=>{const c=audio(),o=c.createOscillator(),g=c.createGain(),t=c.currentTime;
+o.type='triangle';o.frequency.value=hz(T[$('tuning').value][last]);g.gain.setValueAtTime(.5,t);g.gain.exponentialRampToValueAtTime(.001,t+2.5);
+o.connect(g).connect(c.destination);o.start();o.stop(t+2.5);mute=performance.now()+2800;hist=[]};
+$('auto').onclick=()=>{lock=null;mark()};
+$('tuning').onchange=()=>{save('tuning',$('tuning').value);lock=null;last=0;done.clear();strings()};
+$('a4').onchange=()=>{save('a4',$('a4').value);done.clear()};
+document.onvisibilitychange=()=>{if(!document.hidden&&an){ctx.resume();wake()}};
+strings();
+navigator.serviceWorker?.register('sw.js');
+</script></body></html>
